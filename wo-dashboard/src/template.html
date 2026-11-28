@@ -10,7 +10,7 @@
   --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
   --ring: rgba(11,11,11,0.10); --cell-empty: #f1f1f1; --accent: #257de0;
   --c-done: #0aac23; --c-doing: #257de0; --c-urgent: #dc3c3d; --c-stopped: #8a8a8a;
-  --o1: #84b9f3; --o2: #257de0; --o3: #0f4a96;
+  --o1: #84b9f3; --o2: #257de0; --o3: #0f4a96; --e4: #7a5cd6;
   --h1: #cce3fd; --h2: #9dc8f7; --h3: #6aabf1; --h4: #257de0; --h5: #1b64be; --h6: #0e3d7e;
   --hover: rgba(11,11,11,0.05); --shadow: 0 6px 24px rgba(0,0,0,.14);
 }
@@ -20,7 +20,7 @@
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
     --ring: rgba(255,255,255,0.10); --cell-empty: #262626; --accent: #338ced;
     --c-doing: #338ced; --c-stopped: #7d7d7d;
-    --o1: #1757ac; --o2: #338ced; --o3: #84b9f3;
+    --o1: #1757ac; --o2: #338ced; --o3: #84b9f3; --e4: #a58bf0;
     --h1: #0e3d7e; --h2: #1757ac; --h3: #2370cd; --h4: #338ced; --h5: #6aabf1; --h6: #9dc8f7;
     --hover: rgba(255,255,255,0.06); --shadow: 0 6px 24px rgba(0,0,0,.6);
   }
@@ -143,6 +143,33 @@ details.checks-wrap summary { cursor: pointer; font-weight: 600; font-size: 15px
 @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } .kpis { grid-template-columns: 1fr 1fr; } .tile.hero { grid-column: 1 / -1; } }
 @media (max-width: 640px) { main { padding: 12px; } .bname { flex-basis: 74px; } }
 @media (forced-colors: active) { .seg, .hc { border: 1px solid CanvasText; } }
+
+.cal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.cal-bar .ct { font-size: 15px; font-weight: 650; min-width: 120px; text-align: center; }
+.cal-bar .btn { padding: 5px 10px; }
+.tg { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; padding: 4px 10px; border: 1px solid var(--axis); border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; }
+.tg[aria-pressed=false] { opacity: .45; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-dh { font-size: 12px; color: var(--ink2); text-align: center; padding: 2px 0; }
+.cal-d { min-height: 82px; border: 1px solid var(--ring); border-radius: 8px; padding: 5px 6px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; background: var(--surface); text-align: left; font: inherit; color: var(--ink); min-width: 0; }
+.cal-d:hover { border-color: var(--axis); }
+.cal-d.out { visibility: hidden; }
+.cal-d.we { background: var(--cell-empty); }
+.cal-d.today { box-shadow: 0 0 0 1.5px var(--accent); }
+.cal-d.sel { box-shadow: 0 0 0 2px var(--ink); }
+.cal-d .top { display: flex; font-size: 12px; color: var(--ink2); }
+.cal-d .top .tot { margin-left: auto; font-size: 11px; }
+.cal-ev { display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 1.25; white-space: nowrap; overflow: hidden; }
+.cal-ev b { font-weight: 650; }
+.cal-ev .sh, .tg .sh { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--c); }
+.e-new { --c: var(--o1); } .e-send { --c: var(--o2); } .e-back { --c: var(--o3); } .e-x4 { --c: var(--e4); }
+.cal-panel { margin-top: 12px; border-top: 1px solid var(--grid); padding-top: 10px; }
+.cal-panel h3 { font-size: 14px; margin: 0 0 6px; }
+.cal-row { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding: 6px 0; border-top: 1px solid var(--grid); font-size: 13px; align-items: center; }
+.cal-row .sub { color: var(--ink2); font-size: 12px; }
+.cal-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--cell-empty); }
+.cal-pill .sh { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+@media (max-width: 720px) { .cal-d { min-height: 60px; } .cal-ev { font-size: 11px; } .cal-row { grid-template-columns: 1fr; } }
 @media print { header .btn, .filters, #scrim, #drawer { display: none !important; } }
 </style>
 </head>
@@ -189,6 +216,15 @@ details.checks-wrap summary { cursor: pointer; font-weight: 600; font-size: 15px
         <div id="heat"></div>
       </section>
     </div>
+
+    <section class="card" id="cal-card">
+      <h2>Lịch theo tháng</h2>
+      <p class="hint">Số mốc phát sinh mỗi ngày (theo bộ lọc hiện tại). Bấm một ngày để xem danh sách căn.</p>
+      <div class="cal-bar" id="cal-bar"></div>
+      <div class="legend" id="cal-legend"></div>
+      <div class="cal-grid" id="cal-grid"></div>
+      <div class="cal-panel" id="cal-panel"></div>
+    </section>
 
     <section class="card">
       <h2 id="table-title"></h2>

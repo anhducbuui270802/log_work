@@ -62,6 +62,18 @@ const nf = n => Number(n).toLocaleString('vi-VN');
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 function fmtDate(d) { return d ? d.d + ' thg ' + d.m + (d.y !== DATA.year ? '/' + String(d.y).slice(2) : '') : '—'; }
 
+const CAL_TYPES = {
+  wo: [{ k: 'new', l: 'Nhận căn', c: 'e-new' }, { k: 'send', l: 'CB gửi', c: 'e-send' }, { k: 'back', l: 'CB nhận', c: 'e-back' }, { k: 'result', l: '検討 kết quả', s: '検討 KQ', c: 'e-x4' }],
+  jb: [{ k: 'new', l: 'Nhận căn', c: 'e-new' }, { k: 'send', l: 'Gửi (チェック図, 本UP, CBK)', s: 'Gửi', c: 'e-send' }, { k: 'back', l: 'CBK nhận', c: 'e-back' }, { k: 'insp', l: '検査 CB', c: 'e-x4' }],
+};
+const cal = { y: new Date().getFullYear(), m: new Date().getMonth(), sel: null, off: {} };
+function evType(ev) {
+  if (/^受理/.test(ev.label)) return 'new';
+  if (/検査/.test(ev.label)) return 'insp';
+  if (ev.kind === 'result') return 'result';
+  return ev.kind === 'sent' ? 'send' : 'back';
+}
+
 let DATA = null;
 const state = { role: 'vn', person: '', month: '', client: '', floors: '', status: '', q: '', sort: { key: 'total', dir: -1 }, selected: null };
 
@@ -93,6 +105,15 @@ async function loadFile(file) {
     DATA = Object.assign(res, { fileName: file.name });
     Object.assign(state, { person: '', month: '', client: '', floors: '', status: '', q: '', selected: null, sort: { key: 'total', dir: -1 } });
     $('q').value = '';
+    let last = null, any = null;
+    const nowTs = Date.now();
+    for (const p of DATA.projects) for (const e of p.events) if (e.date) {
+      if (!any || e.date.ts > any.ts) any = e.date;
+      if (e.date.ts <= nowTs && (!last || e.date.ts > last.ts)) last = e.date;
+    }
+    last = last || any;
+    if (last) { cal.y = last.y; cal.m = last.m - 1; }
+    cal.sel = null; cal.off = {};
     closeDrawer();
     buildFilterOptions();
     $('empty').hidden = true;
@@ -212,6 +233,7 @@ function render() {
   renderKpis(list);
   renderBars(people);
   renderHeat(people);
+  renderCalendar(list);
   renderTable(people);
   renderChecks();
   if (state.selected != null) renderDrawer(people);
@@ -280,6 +302,62 @@ function renderHeat(people) {
     el('span', { class: 'hramp' }, [1, 2, 3, 4, 5, 6].map(l => el('span', { class: 'hc h' + l }))),
     el('span', { text: 'nhiều (tối đa ' + nf(max) + ' căn/tháng)' }));
   box.replaceChildren(head, ...rows, scale);
+}
+
+/* ---------- Lịch theo tháng ---------- */
+function renderCalendar(list) {
+  const types = CAL_TYPES[DATA.profile] || CAL_TYPES.wo;
+  const byDay = {};
+  for (const p of list) for (const ev of p.events) {
+    const d = ev.date;
+    if (!d || d.y !== cal.y || d.m !== cal.m + 1) continue;
+    const t = evType(ev);
+    if (!types.some(x => x.k === t)) continue;
+    const day = (byDay[d.d] = byDay[d.d] || {});
+    (day[t] = day[t] || []).push({ p, ev });
+  }
+  const shift = n => { cal.m += n; if (cal.m < 0) { cal.m = 11; cal.y--; } if (cal.m > 11) { cal.m = 0; cal.y++; } cal.sel = null; renderCalendar(filtered()); };
+  const now = new Date();
+  $('cal-bar').replaceChildren(
+    el('button', { class: 'btn ghost', 'aria-label': 'Tháng trước', onclick: () => shift(-1), text: '‹' }),
+    el('span', { class: 'ct', text: 'Tháng ' + (cal.m + 1) + '/' + cal.y }),
+    el('button', { class: 'btn ghost', 'aria-label': 'Tháng sau', onclick: () => shift(1), text: '›' }),
+    el('button', { class: 'btn ghost', onclick: () => { cal.y = now.getFullYear(); cal.m = now.getMonth(); cal.sel = now.getDate(); renderCalendar(filtered()); }, text: 'Hôm nay' }));
+  $('cal-legend').replaceChildren(...types.map(t => {
+    const b = el('button', { class: 'tg ' + t.c, 'aria-pressed': String(!cal.off[t.k]) }, el('span', { class: 'sh' }), t.l);
+    b.addEventListener('click', () => { cal.off[t.k] = !cal.off[t.k]; renderCalendar(filtered()); });
+    return b;
+  }));
+  const grid = $('cal-grid');
+  grid.replaceChildren(...['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(x => el('div', { class: 'cal-dh', text: x })));
+  const first = (new Date(cal.y, cal.m, 1).getDay() + 6) % 7, n = new Date(cal.y, cal.m + 1, 0).getDate();
+  for (let i = 0; i < first; i++) grid.append(el('div', { class: 'cal-d out' }));
+  for (let d = 1; d <= n; d++) {
+    const dow = new Date(cal.y, cal.m, d).getDay(), data = byDay[d] || {};
+    let tot = 0;
+    const evs = types.filter(t => !cal.off[t.k] && data[t.k]).map(t => {
+      tot += data[t.k].length;
+      return el('div', { class: 'cal-ev ' + t.c, title: t.l }, el('span', { class: 'sh' }), el('b', { text: data[t.k].length }), ' ' + (t.s || t.l));
+    });
+    const isToday = now.getFullYear() === cal.y && now.getMonth() === cal.m && now.getDate() === d;
+    const cell = el('button', { class: 'cal-d' + (dow === 0 || dow === 6 ? ' we' : '') + (isToday ? ' today' : '') + (cal.sel === d ? ' sel' : ''),
+      'aria-label': 'Ngày ' + d + ': ' + tot + ' mốc' },
+      el('div', { class: 'top' }, el('span', { text: d }), tot ? el('span', { class: 'tot', text: tot }) : null), evs);
+    cell.addEventListener('click', () => { cal.sel = d; renderCalendar(filtered()); });
+    grid.append(cell);
+  }
+  const panel = $('cal-panel');
+  if (!cal.sel) { panel.replaceChildren(el('div', { class: 'sub', text: 'Chọn một ngày để xem các căn có mốc trong ngày.' })); return; }
+  const data = byDay[cal.sel] || {};
+  const rows = [];
+  for (const t of types) if (!cal.off[t.k]) for (const { p, ev } of (data[t.k] || [])) {
+    rows.push(el('div', { class: 'cal-row' },
+      el('div', {}, el('div', { text: p.name }), el('div', { class: 'sub', text: [p.floors, p.client].filter(Boolean).join(' · ') + ' · dòng ' + p.row })),
+      el('div', { class: 'sub', text: 'VN: ' + (p.vn || '—') + ' · Checker: ' + (p.checker || '—') }),
+      el('div', {}, el('span', { class: 'cal-pill ' + t.c }, el('span', { class: 'sh' }), ev.label + (ev.approx ? ' (dự kiến)' : '')), ' ', chip(p.status))));
+  }
+  panel.replaceChildren(el('h3', { text: 'Ngày ' + cal.sel + '/' + (cal.m + 1) + '/' + cal.y + ' · ' + rows.length + ' mốc' }),
+    ...(rows.length ? rows : [el('div', { class: 'sub', text: 'Không có mốc nào trong ngày này.' })]));
 }
 
 function buildCols() {

@@ -1,13 +1,43 @@
 'use strict';
-/* ===== Giao diện dashboard ===== */
+/* ===== Giao diện dashboard (dùng chung cho file WO và file JIBANNET) ===== */
 
-const STATUS = {
-  done:    { label: 'Hoàn thành', icon: '✓', cls: 's-done' },
-  doing:   { label: 'Đang làm',   icon: '●', cls: 's-doing' },
-  urgent:  { label: 'Gấp',        icon: '▲', cls: 's-urgent' },
-  stopped: { label: 'Dừng / hủy', icon: '‖', cls: 's-stopped' },
+/* Mỗi loại file có bộ trạng thái riêng */
+const PROFILES = {
+  wo: {
+    title: 'WO',
+    statuses: [
+      { key: 'done',    label: 'Hoàn thành', short: 'Xong',     icon: '✓', cls: 's-done' },
+      { key: 'doing',   label: 'Đang làm',   short: 'Đang làm', icon: '●', cls: 's-doing' },
+      { key: 'urgent',  label: 'Gấp',        short: 'Gấp',      icon: '▲', cls: 's-urgent' },
+      { key: 'stopped', label: 'Dừng / hủy', short: 'Dừng/hủy', icon: '‖', cls: 's-stopped' },
+    ],
+    drawerOrder: ['urgent', 'doing', 'stopped', 'done'],
+    pctKey: 'done', pctLabel: '% xong', pctSub: 'đã hoàn thành', finalKey: 'done',
+    cbLabel: 'Vòng CB TB', cbHint: 'Số vòng CBW/CBO trung bình mỗi căn',
+    tags: ['DDC3', 'Evoltz'],
+  },
+  jb: {
+    title: 'JIBANNET',
+    statuses: [
+      { key: 'inspect', label: 'Đã tới 検査 CB', short: 'Tới 検査',  icon: '◆', cls: 's-o3' },
+      { key: 'doing',   label: 'Đang làm',       short: 'Đang làm', icon: '●', cls: 's-o2' },
+      { key: 'new',     label: 'Mới nhận',       short: 'Mới nhận', icon: '○', cls: 's-o1' },
+      { key: 'stopped', label: 'Dừng / hủy',     short: 'Dừng/hủy', icon: '‖', cls: 's-stopped' },
+    ],
+    drawerOrder: ['doing', 'new', 'inspect', 'stopped'],
+    pctKey: 'inspect', pctLabel: '% tới 検査', pctSub: 'đã tới 検査 CB', finalKey: null,
+    cbLabel: 'Vòng CBK TB', cbHint: 'Số vòng CBK trung bình mỗi căn',
+    tags: [],
+  },
 };
-const STACK_ORDER = ['done', 'doing', 'urgent', 'stopped'];
+let PROF = PROFILES.wo, STATUS = {}, STACK_ORDER = [];
+function setProfile(id) {
+  PROF = PROFILES[id] || PROFILES.wo;
+  STATUS = Object.fromEntries(PROF.statuses.map(s => [s.key, s]));
+  STACK_ORDER = PROF.statuses.map(s => s.key);
+}
+setProfile('wo');
+
 const ROLE_LABEL = { vn: 'VN phụ trách', checker: 'Checker' };
 const UNASSIGNED = '(chưa gán)';
 
@@ -30,7 +60,7 @@ function el(tag, props, ...kids) {
 }
 const nf = n => Number(n).toLocaleString('vi-VN');
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
-function fmtDate(d) { return d ? d.d + ' thg ' + d.m : '—'; }
+function fmtDate(d) { return d ? d.d + ' thg ' + d.m + (d.y !== DATA.year ? '/' + String(d.y).slice(2) : '') : '—'; }
 
 let DATA = null;
 const state = { role: 'vn', person: '', month: '', client: '', floors: '', status: '', q: '', sort: { key: 'total', dir: -1 }, selected: null };
@@ -38,10 +68,12 @@ const state = { role: 'vn', person: '', month: '', client: '', floors: '', statu
 /* ---------- Tải file ---------- */
 function setBusy(on, msg) {
   $('busy').hidden = !on;
-  if (msg) $('busy-msg').textContent = msg;
+  const m = $('busy-msg');
+  if (msg && m) m.textContent = msg;
 }
 function showError(msg) {
   const box = $('error');
+  if (!box) { if (msg) alert(msg); return; }
   box.textContent = msg;
   box.hidden = !msg;
 }
@@ -50,17 +82,18 @@ async function loadFile(file) {
   if (!file) return;
   showError('');
   if (!/\.xlsx$/i.test(file.name)) { showError('Chỉ đọc được file .xlsx (không đọc .xls hoặc .csv).'); return; }
-  setBusy(true, 'Đang đọc ' + file.name + ' … file lớn nên mất khoảng 5–15 giây.');
+  setBusy(true, 'Đang đọc ' + file.name + ' …');
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
   try {
     const buf = await file.arrayBuffer();
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf, { ignoreNodes: ['dataValidations'] });
-    const res = parseWorkbook(wb);
+    const wb = await readWorkbook(ExcelJS, JSZip, buf);
+    const res = parseWorkbook(wb, { fileName: file.name });
     if (!res.projects.length) throw new Error('Tìm thấy bảng nhưng không có dòng dữ liệu nào.');
+    setProfile(res.profile);
     DATA = Object.assign(res, { fileName: file.name });
-    Object.assign(state, { person: '', month: '', client: '', floors: '', status: '', q: '', selected: null });
+    Object.assign(state, { person: '', month: '', client: '', floors: '', status: '', q: '', selected: null, sort: { key: 'total', dir: -1 } });
     $('q').value = '';
+    closeDrawer();
     buildFilterOptions();
     $('empty').hidden = true;
     $('dash').hidden = false;
@@ -85,7 +118,7 @@ function buildFilterOptions() {
   fillSelect($('f-month'), months.map(m => [m, 'Tháng ' + m]), 'Tất cả tháng nhận');
   fillSelect($('f-client'), uniq(p => p.client).map(c => [c, c]), 'Tất cả khách');
   fillSelect($('f-floors'), uniq(p => p.floors).map(c => [c, c]), 'Tất cả loại nhà');
-  fillSelect($('f-status'), STACK_ORDER.map(k => [k, STATUS[k].label]), 'Tất cả trạng thái');
+  fillSelect($('f-status'), PROF.statuses.map(s => [s.key, s.label]), 'Tất cả trạng thái');
   for (const id of ['f-month', 'f-client', 'f-floors', 'f-status']) $(id).value = '';
   buildPersonOptions();
 }
@@ -119,12 +152,12 @@ function aggregate(list, role) {
     const key = p[role] || UNASSIGNED;
     let a = map.get(key);
     if (!a) {
-      a = { name: key, total: 0, done: 0, doing: 0, urgent: 0, stopped: 0, cb: 0, ddc3: 0, evoltz: 0, months: new Array(13).fill(0), projects: [] };
+      a = { name: key, total: 0, cb: 0, tagCounts: {}, months: new Array(13).fill(0), projects: [] };
+      for (const k of STACK_ORDER) a[k] = 0;
       map.set(key, a);
     }
     a.total++; a[p.status]++; a.cb += p.cbRounds;
-    if (p.tags.includes('DDC3')) a.ddc3++;
-    if (p.tags.includes('Evoltz')) a.evoltz++;
+    for (const t of p.tags) a.tagCounts[t] = (a.tagCounts[t] || 0) + 1;
     if (p.received) a.months[p.received.m]++;
     a.projects.push(p);
   }
@@ -169,7 +202,7 @@ function render() {
   const list = filtered();
   const people = aggregate(list, state.role);
 
-  $('fileinfo').textContent = DATA.fileName + ' · sheet ' + DATA.sheetName + ' · ' + nf(list.length) + ' / ' + nf(DATA.projects.length) + ' căn đang xem';
+  $('fileinfo').textContent = PROF.title + ' · ' + DATA.fileName + ' · sheet ' + DATA.sheetName + ' · ' + nf(list.length) + ' / ' + nf(DATA.projects.length) + ' căn đang xem';
   for (const b of document.querySelectorAll('#role button')) b.setAttribute('aria-pressed', String(b.dataset.role === state.role));
   const rl = ROLE_LABEL[state.role];
   $('bars-title').textContent = 'Số căn theo ' + rl;
@@ -185,16 +218,16 @@ function render() {
 }
 
 function renderKpis(list) {
-  const c = { done: 0, doing: 0, urgent: 0, stopped: 0 };
+  const c = {};
+  for (const k of STACK_ORDER) c[k] = 0;
   for (const p of list) c[p.status]++;
-  const box = $('kpis');
-  box.replaceChildren(
+  $('kpis').replaceChildren(
     el('div', { class: 'tile hero' }, el('div', { class: 'tile-lab', text: 'Tổng số căn' }), el('div', { class: 'hero-val', text: nf(list.length) }),
-      el('div', { class: 'tile-sub', text: list.length ? pct(c.done, list.length) + '% đã hoàn thành' : '—' })),
-    ...STACK_ORDER.map(k => el('div', { class: 'tile' },
-      el('div', { class: 'tile-lab' }, el('span', { class: 'chip-icon ' + STATUS[k].cls, text: STATUS[k].icon }), STATUS[k].label),
-      el('div', { class: 'tile-val', text: nf(c[k]) }),
-      el('div', { class: 'tile-sub', text: list.length ? pct(c[k], list.length) + '% tổng số' : '—' }))));
+      el('div', { class: 'tile-sub', text: list.length ? pct(c[PROF.pctKey], list.length) + '% ' + PROF.pctSub : '—' })),
+    ...PROF.statuses.map(s => el('div', { class: 'tile' },
+      el('div', { class: 'tile-lab' }, el('span', { class: 'chip-icon ' + s.cls, text: s.icon }), s.label),
+      el('div', { class: 'tile-val', text: nf(c[s.key]) }),
+      el('div', { class: 'tile-sub', text: list.length ? pct(c[s.key], list.length) + '% tổng số' : '—' }))));
 }
 
 function renderBars(people) {
@@ -204,24 +237,24 @@ function renderBars(people) {
   const max = Math.max(...arr.map(a => a.total));
   const rows = arr.map(a => {
     const frac = a.total / max;
-    const segs = STACK_ORDER.filter(k => a[k] > 0).map(k => {
-      const s = el('div', { class: 'seg ' + STATUS[k].cls, style: 'flex:' + a[k] + ' 1 0' });
-      s.addEventListener('pointermove', ev => showTip(ev, a.name, [{ cls: STATUS[k].cls, value: nf(a[k]), label: STATUS[k].label + ' (' + pct(a[k], a.total) + '%)' }, { value: nf(a.total), label: 'tổng số căn' }]));
-      s.addEventListener('pointerleave', hideTip);
-      return s;
+    const segs = PROF.statuses.filter(s => a[s.key] > 0).map(s => {
+      const seg = el('div', { class: 'seg ' + s.cls, style: 'flex:' + a[s.key] + ' 1 0' });
+      seg.addEventListener('pointermove', ev => showTip(ev, a.name, [{ cls: s.cls, value: nf(a[s.key]), label: s.label + ' (' + pct(a[s.key], a.total) + '%)' }, { value: nf(a.total), label: 'tổng số căn' }]));
+      seg.addEventListener('pointerleave', hideTip);
+      return seg;
     });
     const row = el('div', { class: 'brow', tabindex: '0', role: 'button',
-      'aria-label': a.name + ': ' + a.total + ' căn, ' + a.done + ' xong, ' + a.doing + ' đang làm, ' + a.urgent + ' gấp, ' + a.stopped + ' dừng. Mở danh sách căn.' },
+      'aria-label': a.name + ': ' + a.total + ' căn, ' + PROF.statuses.map(s => a[s.key] + ' ' + s.label).join(', ') + '. Mở danh sách căn.' },
       el('span', { class: 'bname', title: a.name, text: a.name }),
       el('div', { class: 'btrack' },
         el('div', { class: 'bar', style: 'width:calc((100% - 44px) * ' + frac.toFixed(4) + ')' }, segs),
         el('span', { class: 'bval', text: nf(a.total) })));
     row.addEventListener('click', () => openDrawer(a.name));
     row.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openDrawer(a.name); } });
-    focusTip(row, a.name, [{ value: nf(a.total), label: 'tổng số căn' }, ...STACK_ORDER.map(k => ({ cls: STATUS[k].cls, value: nf(a[k]), label: STATUS[k].label }))]);
+    focusTip(row, a.name, [{ value: nf(a.total), label: 'tổng số căn' }, ...PROF.statuses.map(s => ({ cls: s.cls, value: nf(a[s.key]), label: s.label }))]);
     return row;
   });
-  const legend = el('div', { class: 'legend' }, STACK_ORDER.map(k => el('span', { class: 'lg' }, el('span', { class: 'sw ' + STATUS[k].cls }), STATUS[k].label)));
+  const legend = el('div', { class: 'legend' }, PROF.statuses.map(s => el('span', { class: 'lg' }, el('span', { class: 'sw ' + s.cls }), s.label)));
   box.replaceChildren(legend, ...rows);
 }
 
@@ -249,20 +282,20 @@ function renderHeat(people) {
   box.replaceChildren(head, ...rows, scale);
 }
 
-const COLS = [
-  { key: 'name', label: 'Người', num: false, get: a => a.name },
-  { key: 'total', label: 'Tổng', get: a => a.total },
-  { key: 'done', label: 'Xong', get: a => a.done },
-  { key: 'doing', label: 'Đang làm', get: a => a.doing },
-  { key: 'urgent', label: 'Gấp', get: a => a.urgent },
-  { key: 'stopped', label: 'Dừng/hủy', get: a => a.stopped },
-  { key: 'pct', label: '% xong', get: a => (a.total ? a.done / a.total : 0), fmt: v => Math.round(v * 100) + '%' },
-  { key: 'cb', label: 'Vòng CB TB', title: 'Số vòng CBW/CBO trung bình mỗi căn', get: a => (a.total ? a.cb / a.total : 0), fmt: v => v.toFixed(1).replace('.', ',') },
-  { key: 'ddc3', label: 'DDC3', get: a => a.ddc3 },
-  { key: 'evoltz', label: 'Evoltz', get: a => a.evoltz },
-];
+function buildCols() {
+  const cols = [
+    { key: 'name', label: 'Người', get: a => a.name },
+    { key: 'total', label: 'Tổng', get: a => a.total },
+  ];
+  for (const s of PROF.statuses) cols.push({ key: s.key, label: s.short, get: a => a[s.key] });
+  cols.push({ key: 'pct', label: PROF.pctLabel, get: a => (a.total ? a[PROF.pctKey] / a.total : 0), fmt: v => Math.round(v * 100) + '%' });
+  cols.push({ key: 'cb', label: PROF.cbLabel, title: PROF.cbHint, get: a => (a.total ? a.cb / a.total : 0), fmt: v => v.toFixed(1).replace('.', ',') });
+  for (const t of PROF.tags) cols.push({ key: 'tag_' + t, label: t, get: a => a.tagCounts[t] || 0 });
+  return cols;
+}
 
 function renderTable(people) {
+  const COLS = buildCols();
   const { key, dir } = state.sort;
   const col = COLS.find(c => c.key === key) || COLS[1];
   const arr = people.slice().sort((a, b) => {
@@ -270,12 +303,13 @@ function renderTable(people) {
     if (ua !== ub) return ua ? 1 : -1;
     const va = col.get(a), vb = col.get(b);
     const r = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
-    return (r || a.name.localeCompare(b.name)) * (col.key === 'name' ? dir : dir);
+    return (r || a.name.localeCompare(b.name)) * dir;
   });
-  const head = el('tr', {}, COLS.map(c => el('th', { class: c.key === 'name' ? '' : 'num', scope: 'col', 'aria-sort': c.key === key ? (dir > 0 ? 'ascending' : 'descending') : 'none', title: c.title },
-    el('button', { class: 'sortbtn', onclick: () => { state.sort = { key: c.key, dir: c.key === key ? -dir : (c.key === 'name' ? 1 : -1) }; renderTable(people); } },
-      c.label, c.key === key ? el('span', { class: 'arrow', text: dir > 0 ? ' ▲' : ' ▼' }) : null))));
-  const tot = { total: 0, done: 0, doing: 0, urgent: 0, stopped: 0 };
+  const head = el('tr', {}, COLS.map(c => el('th', { class: c.key === 'name' ? '' : 'num', scope: 'col', 'aria-sort': c.key === col.key ? (dir > 0 ? 'ascending' : 'descending') : 'none', title: c.title },
+    el('button', { class: 'sortbtn', onclick: () => { state.sort = { key: c.key, dir: c.key === col.key ? -dir : (c.key === 'name' ? 1 : -1) }; renderTable(people); } },
+      c.label, c.key === col.key ? el('span', { class: 'arrow', text: dir > 0 ? ' ▲' : ' ▼' }) : null))));
+  const tot = { total: 0 };
+  for (const k of STACK_ORDER) tot[k] = 0;
   const body = arr.map(a => {
     for (const k of Object.keys(tot)) tot[k] += a[k];
     const tr = el('tr', { class: 'clickable', tabindex: '0' },
@@ -286,9 +320,10 @@ function renderTable(people) {
   });
   const foot = el('tr', { class: 'tfoot' },
     el('td', { text: 'Tổng (' + arr.length + ' người)' }),
-    el('td', { class: 'num', text: nf(tot.total) }), el('td', { class: 'num', text: nf(tot.done) }), el('td', { class: 'num', text: nf(tot.doing) }),
-    el('td', { class: 'num', text: nf(tot.urgent) }), el('td', { class: 'num', text: nf(tot.stopped) }),
-    el('td', { class: 'num', text: tot.total ? pct(tot.done, tot.total) + '%' : '—' }), el('td', { colspan: '3' }));
+    el('td', { class: 'num', text: nf(tot.total) }),
+    PROF.statuses.map(s => el('td', { class: 'num', text: nf(tot[s.key]) })),
+    el('td', { class: 'num', text: tot.total ? pct(tot[PROF.pctKey], tot.total) + '%' : '—' }),
+    el('td', { colspan: String(1 + PROF.tags.length) }));
   $('table').replaceChildren(el('thead', {}, head), el('tbody', {}, body), el('tfoot', {}, foot));
 }
 
@@ -296,37 +331,39 @@ function renderTable(people) {
 function openDrawer(name) { state.selected = name; renderDrawer(aggregate(filtered(), state.role)); }
 function closeDrawer() { state.selected = null; $('drawer').hidden = true; $('scrim').hidden = true; document.body.classList.remove('lock'); }
 
-function chip(status) {
-  const s = STATUS[status];
+function chip(statusKey) {
+  const s = STATUS[statusKey];
   return el('span', { class: 'chip ' + s.cls }, el('span', { class: 'chip-icon', 'aria-hidden': 'true', text: s.icon }), s.label);
 }
 
 function renderDrawer(people) {
   const a = people.find(x => x.name === state.selected);
   const d = $('drawer');
-  if (!a) { // người này không còn khớp bộ lọc
+  if (!a) {
     d.replaceChildren(el('div', { class: 'dhead' }, el('h2', { text: state.selected }), el('button', { class: 'btn ghost', onclick: closeDrawer, text: 'Đóng' })),
       el('p', { class: 'muted pad', text: 'Không có căn nào của người này khớp bộ lọc hiện tại.' }));
     d.hidden = false; $('scrim').hidden = false; return;
   }
-  const order = { urgent: 0, doing: 1, stopped: 2, done: 3 };
+  const order = Object.fromEntries(PROF.drawerOrder.map((k, i) => [k, i]));
   const list = a.projects.slice().sort((x, y) => order[x.status] - order[y.status] || ((y.received && y.received.ts) || 0) - ((x.received && x.received.ts) || 0));
   const rows = list.map(p => {
     const notes = [...p.tags.map(t => el('span', { class: 'tag', text: t })),
       p.freeNote ? el('span', { class: 'note', text: p.freeNote }) : null,
       ...p.remarks.map(r => el('span', { class: 'note', text: r.label + ': ' + r.text }))];
+    const isFinal = PROF.finalKey && p.status === PROF.finalKey;
     return el('tr', {},
       el('td', {}, el('div', { class: 'pn', text: p.name }), el('div', { class: 'sub', text: [p.floors, p.client, p.jp].filter(Boolean).join(' · ') + ' · dòng ' + p.row })),
       el('td', {}, chip(p.status)),
       el('td', { class: 'nowrap', text: fmtDate(p.received) }),
-      el('td', {}, p.status === 'done' ? '—' : (p.last ? el('div', {}, el('div', { text: p.last.label }), el('div', { class: 'sub', text: fmtDate(p.last.date) + (p.ball === 'client' ? ' · chờ khách' : ' · team xử lý') })) : 'Chưa có mốc')),
+      el('td', {}, isFinal ? '—' : (p.last ? el('div', {}, el('div', { text: p.last.label }),
+        el('div', { class: 'sub', text: fmtDate(p.last.date) + (p.last.approx ? ' (dự kiến)' : '') + (p.ball === 'client' ? ' · chờ khách' : ' · team xử lý') })) : 'Chưa có mốc')),
       el('td', {}, el('div', { class: 'sub', text: state.role === 'vn' ? 'Checker: ' + (p.checker || '—') : 'VN: ' + (p.vn || '—') })),
       el('td', {}, notes));
   });
   d.replaceChildren(
     el('div', { class: 'dhead' }, el('div', {}, el('h2', { text: a.name }), el('div', { class: 'sub', text: ROLE_LABEL[state.role] + ' · ' + nf(a.total) + ' căn (theo bộ lọc hiện tại)' })),
       el('button', { class: 'btn ghost', onclick: closeDrawer, text: 'Đóng (Esc)' })),
-    el('div', { class: 'dsum' }, STACK_ORDER.map(k => el('span', { class: 'lg' }, chip(k), el('strong', { text: nf(a[k]) })))),
+    el('div', { class: 'dsum' }, PROF.statuses.map(s => el('span', { class: 'lg' }, chip(s.key), el('strong', { text: nf(a[s.key]) })))),
     el('div', { class: 'dscroll' }, el('table', { class: 'dtable' },
       el('thead', {}, el('tr', {}, ['Căn', 'Trạng thái', 'Nhận', 'Bước hiện tại', state.role === 'vn' ? 'Checker' : 'VN', 'Tag / ghi chú'].map(h => el('th', { scope: 'col', text: h })))),
       el('tbody', {}, rows))));
@@ -336,20 +373,31 @@ function renderDrawer(people) {
 /* ---------- Kiểm tra dữ liệu ---------- */
 function renderChecks() {
   const I = DATA.issues;
+  const isWO = DATA.profile === 'wo';
   const li = (...kids) => el('li', {}, kids);
   const topList = (map, n) => [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([t, c]) => t + ' (' + c + ')').join(' · ');
   const items = [];
   items.push(li('Cột Checker để trống: ', el('strong', { text: nf(I.noChecker.length) }), ' căn → hiện ở nhóm "' + UNASSIGNED + '".'));
-  if (I.noVN.length) items.push(li('Cột VN để trống: ', el('strong', { text: nf(I.noVN.length) }), ' căn.'));
-  items.push(li('Chữ nằm trong ô ngày (không đọc được thành ngày, đã tách ra làm ghi chú): ', el('strong', { text: nf([...I.remarks.values()].reduce((s, v) => s + v, 0)) }), ' ô. Hay gặp: ', topList(I.remarks, 8) + '.'));
+  if (I.noVN.length) items.push(li('Cột VN để trống: ', el('strong', { text: nf(I.noVN.length) }), ' căn → hiện ở nhóm "' + UNASSIGNED + '".'));
+  const nRemarks = [...I.remarks.values()].reduce((s, v) => s + v, 0);
+  if (nRemarks) items.push(li('Chữ nằm trong ô ngày (không đọc được thành ngày, đã tách ra làm ghi chú): ', el('strong', { text: nf(nRemarks) }), ' ô. Hay gặp: ', topList(I.remarks, 8) + '.'));
+  if (I.approx) items.push(li('Ngày có dấu "?" (dự kiến): ', el('strong', { text: nf(I.approx) }), ' ô, vẫn tính là ngày đó và ghi "dự kiến" trong danh sách căn.'));
   if (I.mmdd) items.push(li('Ô ngày viết dạng "0610": ', el('strong', { text: nf(I.mmdd) }), ' ô, đã đọc là tháng 06 ngày 10.'));
+  if (I.yearRolled) items.push(li('Ngày không ghi năm mà sớm hơn ngày nhận hơn 90 ngày: ', el('strong', { text: nf(I.yearRolled) }), ' ô, đã tính là năm sau.'));
   if (I.sentBeforeRecv.length) items.push(li('Ngày gửi trước ngày nhận trong cùng vòng: ', el('strong', { text: nf(I.sentBeforeRecv.length) }), ' căn – ', I.sentBeforeRecv.slice(0, 5).map(x => x.name + ' ' + x.round + ' (dòng ' + x.row + ')').join(', ') + (I.sentBeforeRecv.length > 5 ? ' …' : '')));
   if (I.nameVariants.size) items.push(li('Tên đã tự gộp vì chỉ khác dấu/khoảng trắng: ', [...I.nameVariants.entries()].map(([k, v]) => k + ' → ' + v).join('; ') + '.'));
-  items.push(li('Tên khác nhau nhưng có thể là cùng một người (script không tự gộp): hãy xem danh sách Checker/VN ở bảng trên, ví dụ N.Vũ và Nhat Vu. Muốn gộp, sửa ALIASES trong file.'));
-  if (I.redDone.length) items.push(li('Căn đã xong (xanh) nhưng còn ô tô đỏ: ', el('strong', { text: nf(I.redDone.length) }), ' căn – tính là Hoàn thành.'));
-  if (I.yellowRows.length) items.push(li('Căn có ô tô vàng (màu này không có trong chú thích, không dùng để tính trạng thái): ', el('strong', { text: nf(I.yellowRows.length) }), ' căn.'));
-  if (I.unknownNotes.size) items.push(li('Ghi chú cột 注意 ngoài các tag đã nhận diện (vẫn hiện trong danh sách căn): ', el('strong', { text: nf(I.unknownNotes.size) }), ' loại.'));
-  items.push(li('Cách tính trạng thái: ô tên căn tô xanh = Hoàn thành; chưa xanh và có ô đỏ = Gấp; có ô cam hoặc chữ "hủy / tạm dừng / STOP" = Dừng; còn lại = Đang làm.'));
+  items.push(li('Tên khác nhau nhưng có thể là cùng một người (trang không tự gộp): hãy xem danh sách ở dropdown "Chọn người". Muốn gộp, sửa ALIASES ở đầu phần code của file.'));
+  if (isWO && I.redDone.length) items.push(li('Căn đã xong (xanh) nhưng còn ô tô đỏ: ', el('strong', { text: nf(I.redDone.length) }), ' căn – tính là Hoàn thành.'));
+  if (isWO && I.yellowRows.length) items.push(li('Căn có ô tô vàng (màu này không có trong chú thích, không dùng để tính trạng thái): ', el('strong', { text: nf(I.yellowRows.length) }), ' căn.'));
+  if (isWO && I.unknownNotes.size) items.push(li('Ghi chú cột 注意 ngoài các tag đã nhận diện (vẫn hiện trong danh sách căn): ', el('strong', { text: nf(I.unknownNotes.size) }), ' loại.'));
+  if (!isWO) {
+    const n = DATA.projects.filter(p => p.note).length;
+    items.push(li('Cột 備考 (ghi chú) có nội dung ở ', el('strong', { text: nf(n) }), ' căn, hiện trong danh sách căn của từng người.'));
+  }
+  for (const s of I.otherSheets) items.push(li('Sheet "' + s.name + '" cũng có bảng cùng dạng (' + nf(s.rows) + ' căn) nhưng chưa được đọc, trang chỉ đọc sheet "' + DATA.sheetName + '".'));
+  items.push(li(isWO
+    ? 'Cách tính trạng thái: ô tên căn tô xanh = Hoàn thành; chưa xanh và có ô đỏ = Gấp; có ô cam hoặc chữ "hủy / tạm dừng / STOP" = Dừng; còn lại = Đang làm.'
+    : 'Cách tính trạng thái (không dùng màu ô): có chữ STOP / cancel / hủy / tạm dừng trong tên căn hoặc ghi chú = Dừng; có ngày ở vòng 検査 CB = Đã tới 検査 CB; đã có ít nhất một mốc sau 受理 (チェック図, 本UP, CBK…) = Đang làm; chỉ có ngày 受理 = Mới nhận.'));
   $('checks-body').replaceChildren(el('ul', { class: 'checks' }, items));
 }
 
@@ -357,7 +405,10 @@ function renderChecks() {
 function init() {
   $('file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
   $('file2').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
-  for (const b of document.querySelectorAll('#role button')) b.addEventListener('click', () => { state.role = b.dataset.role; state.person = ''; state.selected = null; closeDrawer(); buildPersonOptions(); render(); });
+  for (const b of document.querySelectorAll('#role button')) b.addEventListener('click', () => {
+    state.role = b.dataset.role; state.person = ''; state.selected = null; closeDrawer();
+    if (DATA) { buildPersonOptions(); render(); }
+  });
   const bind = (id, key) => $(id).addEventListener('change', e => { state[key] = e.target.value; render(); });
   bind('f-person', 'person'); bind('f-month', 'month'); bind('f-client', 'client'); bind('f-floors', 'floors'); bind('f-status', 'status');
   let t;

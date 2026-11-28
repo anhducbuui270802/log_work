@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WO · Thống kê theo người</title>
+<title>Thống kê lịch thiết kế theo người</title>
 <style>
 :root {
   color-scheme: light;
   --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
   --ring: rgba(11,11,11,0.10); --cell-empty: #f1f1f1; --accent: #257de0;
   --c-done: #0aac23; --c-doing: #257de0; --c-urgent: #dc3c3d; --c-stopped: #8a8a8a;
+  --o1: #84b9f3; --o2: #257de0; --o3: #0f4a96;
   --h1: #cce3fd; --h2: #9dc8f7; --h3: #6aabf1; --h4: #257de0; --h5: #1b64be; --h6: #0e3d7e;
   --hover: rgba(11,11,11,0.05); --shadow: 0 6px 24px rgba(0,0,0,.14);
 }
@@ -19,6 +20,7 @@
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
     --ring: rgba(255,255,255,0.10); --cell-empty: #262626; --accent: #338ced;
     --c-doing: #338ced; --c-stopped: #7d7d7d;
+    --o1: #1757ac; --o2: #338ced; --o3: #84b9f3;
     --h1: #0e3d7e; --h2: #1757ac; --h3: #2370cd; --h4: #338ced; --h5: #6aabf1; --h6: #9dc8f7;
     --hover: rgba(255,255,255,0.06); --shadow: 0 6px 24px rgba(0,0,0,.6);
   }
@@ -65,8 +67,9 @@ main { max-width: 1480px; margin: 0 auto; padding: 18px 24px 60px; }
 .hero-val { font-size: 52px; line-height: 1.1; font-weight: 650; margin-top: 2px; }
 .tile-sub { color: var(--ink2); font-size: 12.5px; margin-top: 2px; }
 .chip-icon { font-size: 12px; }
+.s-o1 { --c: var(--o1); } .s-o2 { --c: var(--o2); } .s-o3 { --c: var(--o3); }
 .s-done { --c: var(--c-done); } .s-doing { --c: var(--c-doing); } .s-urgent { --c: var(--c-urgent); } .s-stopped { --c: var(--c-stopped); }
-.chip-icon.s-done, .chip-icon.s-doing, .chip-icon.s-urgent, .chip-icon.s-stopped { color: var(--c); }
+.chip-icon.s-o1, .chip-icon.s-o2, .chip-icon.s-o3, .chip-icon.s-done, .chip-icon.s-doing, .chip-icon.s-urgent, .chip-icon.s-stopped { color: var(--c); }
 
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .card { background: var(--surface); border-radius: 12px; border: 1px solid var(--ring); padding: 16px 18px 14px; margin-bottom: 16px; min-width: 0; }
@@ -145,7 +148,7 @@ details.checks-wrap summary { cursor: pointer; font-weight: 600; font-size: 15px
 </head>
 <body>
 <header>
-  <h1>WO · Thống kê theo người</h1>
+  <h1>Thống kê lịch thiết kế theo người</h1>
   <div id="fileinfo">Chưa chọn file</div>
   <label class="btn ghost" id="pick2" style="cursor:pointer">Chọn file khác<input id="file2" type="file" accept=".xlsx" hidden></label>
 </header>
@@ -153,7 +156,7 @@ details.checks-wrap summary { cursor: pointer; font-weight: 600; font-size: 15px
   <div id="error" hidden role="alert"></div>
   <section id="empty" class="drop">
     <h2>Chọn file Excel lịch thiết kế (.xlsx)</h2>
-    <p>Bấm nút hoặc kéo thả file vào trang. File được đọc ngay trong trình duyệt của bạn, không gửi đi đâu. Sheet cần có hàng tiêu đề "STT / 物件名".</p>
+    <p>Bấm nút hoặc kéo thả file vào trang. File được đọc ngay trong trình duyệt của bạn, không gửi đi đâu. Trang tự nhận file WO hoặc file JIBANNET theo hàng tiêu đề "STT / 物件名" và các cột CBW/CBO hoặc CBK/本UP.</p>
     <label class="btn" style="cursor:pointer">Chọn file Excel<input id="file" type="file" accept=".xlsx" hidden></label>
   </section>
 
@@ -207,6 +210,9 @@ details.checks-wrap summary { cursor: pointer; font-weight: 600; font-size: 15px
 <div id="tip" role="tooltip" hidden></div>
 <div id="busy" hidden role="status"><div><span class="spin"></span><span id="busy-msg"></span></div></div>
 
+<script>
+/*@@JSZIP@@*/
+</script>
 <script>
 /*@@EXCELJS@@*/
 </script>

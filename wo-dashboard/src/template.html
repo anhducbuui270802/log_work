@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WO · Thống kê theo người</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --ring: rgba(11,11,11,0.10); --cell-empty: #f1f1f1; --accent: #257de0;
+  --c-done: #0aac23; --c-doing: #257de0; --c-urgent: #dc3c3d; --c-stopped: #8a8a8a;
+  --h1: #cce3fd; --h2: #9dc8f7; --h3: #6aabf1; --h4: #257de0; --h5: #1b64be; --h6: #0e3d7e;
+  --hover: rgba(11,11,11,0.05); --shadow: 0 6px 24px rgba(0,0,0,.14);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
+    --ring: rgba(255,255,255,0.10); --cell-empty: #262626; --accent: #338ced;
+    --c-doing: #338ced; --c-stopped: #7d7d7d;
+    --h1: #0e3d7e; --h2: #1757ac; --h3: #2370cd; --h4: #338ced; --h5: #6aabf1; --h6: #9dc8f7;
+    --hover: rgba(255,255,255,0.06); --shadow: 0 6px 24px rgba(0,0,0,.6);
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body.lock { overflow: hidden; }
+body.dragging::after { content: "Thả file .xlsx để đọc"; position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; font-size: 22px; background: rgba(37,125,224,.14); border: 3px dashed var(--accent); pointer-events: none; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--grid); }
+header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+#fileinfo { color: var(--ink2); flex: 1; min-width: 200px; }
+main { max-width: 1480px; margin: 0 auto; padding: 18px 24px 60px; }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.btn:hover { filter: brightness(1.07); }
+.btn.ghost { background: transparent; color: var(--ink); border-color: var(--axis); font-weight: 500; }
+.btn.ghost:hover { background: var(--hover); filter: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.muted { color: var(--ink2); }
+.pad { padding: 16px; }
+
+.drop { margin-top: 48px; text-align: center; padding: 56px 24px; background: var(--surface); border: 2px dashed var(--axis); border-radius: 14px; }
+.drop h2 { margin: 0 0 8px; font-size: 20px; }
+.drop p { margin: 4px auto 20px; max-width: 560px; color: var(--ink2); }
+#error { margin: 14px 0 0; padding: 10px 14px; border-radius: 8px; background: color-mix(in srgb, var(--c-urgent) 14%, var(--surface)); border: 1px solid var(--c-urgent); }
+#busy { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: rgba(0,0,0,.35); }
+#busy > div { background: var(--surface); padding: 22px 28px; border-radius: 12px; box-shadow: var(--shadow); max-width: 420px; }
+.spin { display: inline-block; width: 14px; height: 14px; margin-right: 10px; border: 2px solid var(--axis); border-top-color: var(--accent); border-radius: 50%; animation: sp .8s linear infinite; vertical-align: -2px; }
+@keyframes sp { to { transform: rotate(360deg); } }
+
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+.filters select, .filters input[type=search] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; min-height: 34px; }
+.filters input[type=search] { min-width: 220px; }
+.seg-ctl { display: inline-flex; border: 1px solid var(--axis); border-radius: 8px; overflow: hidden; }
+.seg-ctl button { font: inherit; color: var(--ink); background: var(--surface); border: 0; padding: 6px 14px; cursor: pointer; min-height: 34px; }
+.seg-ctl button + button { border-left: 1px solid var(--axis); }
+.seg-ctl button[aria-pressed=true] { background: var(--accent); color: #fff; font-weight: 600; }
+.seg-ctl button:not([aria-pressed=true]):hover { background: var(--hover); }
+
+.kpis { display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--surface); border-radius: 12px; padding: 14px 16px; border: 1px solid var(--ring); }
+.tile-lab { color: var(--ink2); display: flex; align-items: center; gap: 6px; }
+.tile-val { font-size: 30px; font-weight: 650; margin-top: 2px; }
+.hero-val { font-size: 52px; line-height: 1.1; font-weight: 650; margin-top: 2px; }
+.tile-sub { color: var(--ink2); font-size: 12.5px; margin-top: 2px; }
+.chip-icon { font-size: 12px; }
+.s-done { --c: var(--c-done); } .s-doing { --c: var(--c-doing); } .s-urgent { --c: var(--c-urgent); } .s-stopped { --c: var(--c-stopped); }
+.chip-icon.s-done, .chip-icon.s-doing, .chip-icon.s-urgent, .chip-icon.s-stopped { color: var(--c); }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.card { background: var(--surface); border-radius: 12px; border: 1px solid var(--ring); padding: 16px 18px 14px; margin-bottom: 16px; min-width: 0; }
+.card h2 { font-size: 15px; margin: 0 0 2px; }
+.card .hint { color: var(--ink2); font-size: 12.5px; margin: 0 0 10px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--ink2); font-size: 12.5px; margin-bottom: 8px; }
+.lg { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 2px; background: var(--c); }
+.brow, .hrow { display: flex; align-items: center; gap: 10px; height: 28px; }
+.brow { cursor: pointer; border-radius: 6px; }
+.brow:hover, .brow:focus-visible { background: var(--hover); }
+.bname { flex: 0 0 96px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-size: 13px; }
+.btrack { flex: 1; display: flex; align-items: center; min-width: 0; }
+.bar { display: flex; gap: 2px; height: 20px; }
+.seg { background: var(--c); min-width: 2px; }
+.seg:last-child { border-radius: 0 4px 4px 0; }
+.seg:hover { filter: brightness(1.12); }
+.bval { margin-left: 8px; color: var(--ink); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+
+.hcells { flex: 1; display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; }
+.hmon { text-align: center; color: var(--ink2); font-size: 11.5px; }
+.hhead { height: 20px; }
+.hrow { height: 28px; }
+.hc { display: block; height: 20px; border-radius: 3px; background: var(--cell-empty); }
+.hrow .hc:hover { outline: 2px solid var(--ink); outline-offset: -2px; }
+.h1 { background: var(--h1); } .h2 { background: var(--h2); } .h3 { background: var(--h3); } .h4 { background: var(--h4); } .h5 { background: var(--h5); } .h6 { background: var(--h6); } .h0 { background: var(--cell-empty); }
+.hscale { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--ink2); font-size: 12px; justify-content: flex-end; }
+.hramp { display: inline-flex; gap: 2px; } .hramp .hc { width: 22px; height: 10px; }
+
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+#table th, #table td { padding: 7px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+#table th { text-align: left; font-weight: 600; color: var(--ink2); position: sticky; top: 0; background: var(--surface); }
+.num { text-align: right !important; font-variant-numeric: tabular-nums; }
+.sortbtn { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 2px 0; cursor: pointer; }
+.sortbtn:hover { color: var(--ink); }
+th.num .sortbtn { text-align: right; }
+tr.clickable { cursor: pointer; } tr.clickable:hover, tr.clickable:focus-visible { background: var(--hover); }
+.pname { font-weight: 550; }
+.tfoot td { font-weight: 650; border-top: 2px solid var(--axis); border-bottom: 0 !important; }
+
+details.checks-wrap summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.checks { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+
+#scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 40; }
+#drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(920px, 100vw); background: var(--surface); z-index: 50; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+#drawer[hidden], #scrim[hidden] { display: none; }
+.dhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 20px 8px; }
+.dhead h2 { margin: 0; font-size: 18px; }
+.dsum { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 4px 20px 12px; border-bottom: 1px solid var(--grid); }
+.dscroll { overflow: auto; flex: 1; padding: 0 20px 20px; }
+.dtable th { text-align: left; font-weight: 600; color: var(--ink2); padding: 8px 8px; position: sticky; top: 0; background: var(--surface); border-bottom: 1px solid var(--axis); }
+.dtable td { padding: 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+.pn { font-weight: 550; word-break: break-all; }
+.sub { color: var(--ink2); font-size: 12.5px; }
+.nowrap { white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 12.5px; white-space: nowrap; background: color-mix(in srgb, var(--c) 16%, var(--surface)); }
+.chip .chip-icon { color: var(--c); font-size: 11px; }
+.tag { display: inline-block; margin: 0 4px 3px 0; padding: 1px 7px; border-radius: 4px; background: var(--hover); border: 1px solid var(--ring); font-size: 12px; }
+.note { display: block; font-size: 12.5px; color: var(--ink2); }
+
+#tip { position: fixed; z-index: 100; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; box-shadow: var(--shadow); font-size: 12.5px; max-width: 280px; }
+#tip[hidden] { display: none; }
+.tip-title { color: var(--ink2); margin-bottom: 4px; }
+.tip-row { display: flex; align-items: center; gap: 6px; }
+.tip-row strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.tip-lab { color: var(--ink2); }
+.key { width: 12px; height: 3px; border-radius: 2px; background: var(--c); display: inline-block; }
+
+@media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } .kpis { grid-template-columns: 1fr 1fr; } .tile.hero { grid-column: 1 / -1; } }
+@media (max-width: 640px) { main { padding: 12px; } .bname { flex-basis: 74px; } }
+@media (forced-colors: active) { .seg, .hc { border: 1px solid CanvasText; } }
+@media print { header .btn, .filters, #scrim, #drawer { display: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>WO · Thống kê theo người</h1>
+  <div id="fileinfo">Chưa chọn file</div>
+  <label class="btn ghost" id="pick2" style="cursor:pointer">Chọn file khác<input id="file2" type="file" accept=".xlsx" hidden></label>
+</header>
+<main>
+  <div id="error" hidden role="alert"></div>
+  <section id="empty" class="drop">
+    <h2>Chọn file Excel lịch thiết kế (.xlsx)</h2>
+    <p>Bấm nút hoặc kéo thả file vào trang. File được đọc ngay trong trình duyệt của bạn, không gửi đi đâu. Sheet cần có hàng tiêu đề "STT / 物件名".</p>
+    <label class="btn" style="cursor:pointer">Chọn file Excel<input id="file" type="file" accept=".xlsx" hidden></label>
+  </section>
+
+  <div id="dash" hidden>
+    <div class="filters" role="group" aria-label="Bộ lọc">
+      <div class="seg-ctl" id="role" role="group" aria-label="Thống kê theo vai trò">
+        <button data-role="vn" aria-pressed="true">VN phụ trách</button>
+        <button data-role="checker" aria-pressed="false">Checker</button>
+      </div>
+      <select id="f-person" aria-label="Chọn người"></select>
+      <select id="f-month" aria-label="Tháng nhận"></select>
+      <select id="f-client" aria-label="Khách"></select>
+      <select id="f-floors" aria-label="Loại nhà"></select>
+      <select id="f-status" aria-label="Trạng thái"></select>
+      <input id="q" type="search" placeholder="Tìm tên căn / người…" aria-label="Tìm kiếm">
+      <button class="btn ghost" id="reset">Xóa lọc</button>
+    </div>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="grid2">
+      <section class="card">
+        <h2 id="bars-title"></h2>
+        <p class="hint">Bấm vào một người để xem danh sách căn. Thanh chia theo trạng thái.</p>
+        <div id="bars"></div>
+      </section>
+      <section class="card">
+        <h2 id="heat-title"></h2>
+        <p class="hint">Số căn nhận (受理) mỗi tháng. Ô đậm hơn = nhiều căn hơn; rê chuột để xem số.</p>
+        <div id="heat"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2 id="table-title"></h2>
+      <p class="hint">Bấm tiêu đề cột để sắp xếp, bấm một dòng để xem danh sách căn của người đó.</p>
+      <div class="tablewrap"><table id="table"></table></div>
+    </section>
+
+    <section class="card">
+      <details class="checks-wrap">
+        <summary>Kiểm tra dữ liệu &amp; cách tính</summary>
+        <div id="checks-body"></div>
+      </details>
+    </section>
+  </div>
+</main>
+
+<div id="scrim" hidden></div>
+<aside id="drawer" hidden aria-label="Danh sách căn"></aside>
+<div id="tip" role="tooltip" hidden></div>
+<div id="busy" hidden role="status"><div><span class="spin"></span><span id="busy-msg"></span></div></div>
+
+<script>
+/*@@EXCELJS@@*/
+</script>
+<script>
+/*@@PARSE@@*/
+</script>
+<script>
+/*@@APP@@*/
+</script>
+</body>
+</html>
